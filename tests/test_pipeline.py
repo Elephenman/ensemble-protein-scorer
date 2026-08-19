@@ -2,7 +2,8 @@
 import numpy as np
 from ensemble_scorer.pipeline import (EnsemblePipeline, composite_rank,
                                       merge_sources, candidates_to_matrix,
-                                      suggest_next_batch)
+                                      suggest_next_batch, apply_pose_gate,
+                                      calibrate_controls)
 from ensemble_scorer import schema
 
 
@@ -80,3 +81,43 @@ def test_suggest_next_batch():
     stds = np.abs(np.random.default_rng(0).normal(size=20))
     picked = suggest_next_batch(rows, scores, stds, k=5)
     assert len(picked) == 5
+
+
+def test_apply_pose_gate():
+    rows = [{"name": "a", "sc_dockq": 0.40},
+            {"name": "b", "sc_dockq": 0.15},
+            {"name": "c", "sc_dockq": float("nan")},
+            {"name": "d"}]                       # missing -> 0, never blank
+    out = apply_pose_gate(rows)
+    assert [r["pose_pass"] for r in out] == [1, 0, 0, 0]
+    # custom threshold / key
+    out2 = apply_pose_gate([{"name": "a", "dq": 0.3}], dockq_key="dq",
+                           threshold=0.25)
+    assert out2[0]["pose_pass"] == 1
+
+
+def test_calibrate_controls_separation():
+    rng = np.random.default_rng(3)
+    rows = []
+    # ceiling: clearly higher iptm/quality
+    for i in range(6):
+        rows.append({"name": f"ceil_{i}", "role": "ceiling",
+                     "foldx_ddg": rng.normal(-2.5, 0.4),
+                     "esm_naturalness": rng.normal(0.7, 0.2),
+                     "iptm": rng.normal(0.85, 0.03)})
+    for i in range(6):
+        rows.append({"name": f"floor_{i}", "role": "floor",
+                     "foldx_ddg": rng.normal(1.0, 0.4),
+                     "esm_naturalness": rng.normal(-0.3, 0.2),
+                     "iptm": rng.normal(0.35, 0.05)})
+    feats = ["foldx_ddg", "esm_naturalness"]
+    X = candidates_to_matrix(rows, feats)
+    y = np.array([r["iptm"] for r in rows])
+    pipe = EnsemblePipeline(feats, hidden=6, n_ensembles=3, seed=0)
+    pipe.train_phase1(X, y, lr=0.02, epochs=2000, weight_decay=0.01,
+                      batch=16, patience=300, verbose=False)
+    rep = calibrate_controls(pipe, rows)
+    assert rep["n_ceiling"] == 6 and rep["n_floor"] == 6
+    assert rep["ceiling_mean"] > rep["floor_mean"]
+    assert rep["separation_z"] > 1.0
+    assert all("ensemble_score" in c for c in rep["controls"])

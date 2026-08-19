@@ -21,6 +21,12 @@ Usage
 
   # Validate the ESM-naturalness feature against a public dataset
   enscore validate --dataset proteingym --dms dms.csv --nll nll.csv
+
+  # Pose self-consistency: DockQ between a designed and a predicted complex
+  enscore pose --designed designed.pdb --predicted predicted.cif [--threshold 0.23]
+
+  # Controls calibration: ceiling/floor separation with a trained model
+  enscore calibrate --model model.json --controls controls.csv [--min-sep 1.0]
 """
 from __future__ import annotations
 import argparse
@@ -31,7 +37,7 @@ import numpy as np
 
 from . import schema
 from .pipeline import (read_candidates_csv, EnsemblePipeline, composite_rank,
-                       candidates_to_matrix)
+                       candidates_to_matrix, calibrate_controls)
 from . import datasets
 
 
@@ -142,6 +148,44 @@ def cmd_validate(args):
     return 1
 
 
+def cmd_pose(args):
+    """DockQ self-consistency between a designed and a predicted complex."""
+    from .pose import compute_dockq, pose_gate
+    r = compute_dockq(args.designed, args.predicted)
+    pp = pose_gate(r["dockq"], args.threshold)
+    print(f"fnat      = {r['fnat']:.4f}")
+    print(f"i_rmsd    = {r['i_rmsd']:.3f} Å")
+    print(f"l_rmsd    = {r['l_rmsd']:.3f} Å")
+    print(f"dockq     = {r['dockq']:.4f}")
+    print(f"chain_map = {r['chain_map']}")
+    print(f"pose_pass = {pp}  (threshold {args.threshold})")
+    if args.out:
+        import json
+        json.dump({**r, "pose_pass": pp, "threshold": args.threshold},
+                  open(args.out, "w"), indent=2)
+        print(f"[pose] wrote {args.out}")
+    return 0 if pp else 1
+
+
+def cmd_calibrate(args):
+    """Score ceiling/floor controls with a trained model; report separation."""
+    rows = read_candidates_csv(args.controls)
+    pipe = EnsemblePipeline.load(args.model)
+    report = calibrate_controls(pipe, rows, role_key=args.role_col)
+    print(f"[calibrate] n_ceiling={report['n_ceiling']}  "
+          f"n_floor={report['n_floor']}")
+    print(f"            ceiling_mean={report['ceiling_mean']:.4f}  "
+          f"floor_mean={report['floor_mean']:.4f}")
+    print(f"            separation_z={report['separation_z']:.3f}  "
+          f"({'OK' if (report['separation_z'] is not None and report['separation_z'] >= args.min_sep) else 'CHECK'})")
+    if args.out:
+        import json
+        json.dump({k: v for k, v in report.items() if k != "controls"},
+                  open(args.out, "w"), indent=2)
+        print(f"[calibrate] wrote {args.out}")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="enscore", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -199,6 +243,23 @@ def build_parser():
     v.add_argument("--nll", required=True, help="ESM NLL (per-mutation) CSV")
     v.add_argument("--out", default=None)
     v.set_defaults(func=cmd_validate)
+
+    pz = sub.add_parser("pose", help="DockQ self-consistency (designed vs predicted)")
+    pz.add_argument("--designed", required=True, help="designed complex PDB/CIF")
+    pz.add_argument("--predicted", required=True, help="seed-best predicted complex PDB/CIF")
+    pz.add_argument("--threshold", type=float, default=0.23)
+    pz.add_argument("--out", default=None)
+    pz.set_defaults(func=cmd_pose)
+
+    cl = sub.add_parser("calibrate", help="Controls calibration (ceiling/floor separation)")
+    cl.add_argument("--model", required=True, help="trained model.json")
+    cl.add_argument("--controls", required=True,
+                    help="controls CSV with a 'role' column (ceiling|floor)")
+    cl.add_argument("--role-col", default="role")
+    cl.add_argument("--min-sep", type=float, default=1.0,
+                    help="minimum acceptable separation_z (default 1.0)")
+    cl.add_argument("--out", default=None)
+    cl.set_defaults(func=cmd_calibrate)
     return p
 
 

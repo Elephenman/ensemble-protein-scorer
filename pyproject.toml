@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ensemble-scorer"
-version = "0.2.0"
-description = "Lightweight deep-learning ensemble scorer for protein binder/scaffold designs (1-2 layer net over FoldX/APBS/ESM/LigandMPNN/RFdiffusion + structure confidence)."
+version = "0.3.0"
+description = "Lightweight deep-learning ensemble scorer for protein binder/scaffold designs (1-2 layer net over FoldX/APBS/ESM/LigandMPNN/RFdiffusion + structure confidence, DockQ pose self-consistency, LCP sequence quality)."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "Elephenman" }]
-keywords = ["protein design", "ensemble scoring", "FoldX", "APBS", "ESM", "LigandMPNN", "RFdiffusion", "AlphaFold3", "Boltz-1", "neural network"]
+keywords = ["protein design", "ensemble scoring", "FoldX", "APBS", "ESM", "LigandMPNN", "RFdiffusion", "AlphaFold3", "Boltz-1", "DockQ", "LCP", "neural network"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -19,6 +19,7 @@ classifiers = [
 dependencies = ["numpy>=1.21"]
 
 [project.optional-dependencies]
+pose = ["biotite>=1.0"]
 yaml = ["pyyaml>=6.0"]
 dev = ["pytest>=7.0"]
 

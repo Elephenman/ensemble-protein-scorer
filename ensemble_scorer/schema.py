@@ -63,6 +63,14 @@ DEFAULT_FEATURES: List[Feature] = [
             "Self-consistency RMSD vs AF2 re-prediction (lower = better)."),
     Feature("rosetta_ddg",      "Rosetta",     "intrinsic", False, "kcal/mol",
             "cartesian_ddg / ddg_monomer stability estimate."),
+    Feature("lcp_score",        "LCP",         "intrinsic", True,  "1-20",
+            "Local Composition Perplexity — windowed composition entropy; "
+            "higher = more diverse local sequence (anti-homopolymer)."),
+    Feature("interface_cation_count", "PoseAnalysis", "intrinsic", False, "count",
+            "R/K residues contacting the ligand (DNA) in the designed complex; "
+            "lower = less non-specific electrostatics."),
+    Feature("selectivity_delta_apbs", "APBS",   "intrinsic", True,  "kcal/mol",
+            "APBS ΔG_bind(ON) − ΔG_bind(OFF) — switch selectivity (positive = ON > OFF)."),
     # --- Structure (expensive, pseudo-label tier) ---
     Feature("iptm",             "AF3/Boltz",   "structure", True,  "0-1",
             "Interface pTM — complex-formation confidence (primary pseudo-label)."),
@@ -74,6 +82,13 @@ DEFAULT_FEATURES: List[Feature] = [
             "DNA-chain pTM (nucleic-acid interface confidence)."),
     Feature("has_clash",        "AF3/Boltz",   "structure", False, "0/1",
             "Clash flag (1 = steric clash present)."),
+    Feature("sc_dockq",         "DockQ+AF3/Boltz", "structure", True, "0-1",
+            "Self-consistency DockQ between the designed complex and the "
+            "seed-best predicted complex (pose fidelity; near-native >= 0.23)."),
+    Feature("pose_pass",        "DockQ",       "structure", True,  "0/1",
+            "Pose gate PASS at the frozen threshold (default 0.23)."),
+    Feature("selectivity_delta_iptm", "AF3/Boltz", "structure", True, "0-1",
+            "ipTM(ON) − ipTM(OFF) — switch selectivity (positive = ON > OFF)."),
 ]
 
 INTRINSIC_NAMES = [f.name for f in DEFAULT_FEATURES if f.tier == "intrinsic"]

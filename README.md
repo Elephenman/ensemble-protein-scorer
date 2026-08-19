@@ -64,6 +64,8 @@ Beyond a plain MLP, the package adds:
 | **Temperature scaling** | Grid-searches a calibration temperature on a held-out set (`fit_temperature`). | Makes `P(binder)` comparable across projects. |
 | **Pareto-front ranking** | Non-dominated sorting on objectives (`composite_rank(mode="pareto")`). | Multi-objective ranking (stability vs specificity) with **no ad-hoc weights**. |
 | **NaN-safe imputation** | Median-fills missing features per column before fit/score. | A scorer that wasn't run for some candidates no longer breaks the pipeline. |
+| **Pose self-consistency gate (DockQ)** | Clean-room DockQ between the designed complex and the seed-best predicted complex (`pose.py`, `enscore pose`); `pose_pass` = DockQ ≥ 0.23. | Directly answers "does the co-folder reproduce the pose I designed?" — the strongest zero-shot binding evidence; pose_FAIL rows sort to the bottom. |
+| **Controls calibration** | Score ceiling/floor controls through a trained model and report separation z (`calibrate_controls`, `enscore calibrate`). | Every design wave is sanity-checked against native-positive (ceiling) and constructed-negative (floor) bands; separation must stay clearly positive and stable. |
 
 ---
 
@@ -87,6 +89,9 @@ the columns below. Unknown columns are ignored; missing columns are imputed.
 | `rfdiff_conf` | RFdiffusion confidence (pLDDT / motif-scaffold score) | higher better | **RFdiffusion** — diffusion-generated structure confidence | Watson *et al.*, *Nature* 2023 |
 | `rfdiff_scrmsd` | Self-consistency RMSD after inverse-folding | lower better | **RFdiffusion** eval | — |
 | `rosetta_ddg` | Rosetta ΔΔG (cartesian_ddg) | lower better | **Rosetta** — ddG protocol | Kellogg *et al.*, *JCTC* 2011 |
+| `lcp_score` | Local Composition Perplexity (windowed composition entropy) | higher better | **LCP** (own implementation, `sequence.py`) — 2^H of the amino-acid composition in a sliding window; 1 = homopolymer, ~20 = fully diverse | Shuai (Adaptyv); Claude multi-target campaign |
+| `interface_cation_count` | R/K residues contacting the ligand (DNA) in the designed complex | lower better | **PoseAnalysis** (own) — non-specific electrostatics liability | — |
+| `selectivity_delta_apbs` | APBS ΔG_bind(ON) − ΔG_bind(OFF) — switch selectivity | higher better | **APBS** (derived) — positive = ON > OFF | — |
 
 ### Structure-prediction confidence (Phase-1 labels / expensive scores)
 
@@ -97,6 +102,9 @@ the columns below. Unknown columns are ignored; missing columns are imputed.
 | `plddt_avg` | Mean per-residue pLDDT | higher better | **AF3 / Boltz-1 / ESMFold** | — |
 | `chain_ptm_dna` | Per-chain pTM for the DNA chain | higher better | **AF3 / Boltz-1** chain-level metric | — |
 | `has_clash` | Binary clash flag | lower better | **AF3** `has_clash` output | — |
+| `sc_dockq` | Self-consistency DockQ: designed complex vs seed-best predicted complex | higher better | **DockQ** (clean-room, `pose.py`) — fnat + scaled iRMSD/lRMSD, d0 = 8.5 Å | Basu & Wallner, *Bioinformatics* 2016 |
+| `pose_pass` | Pose gate PASS at frozen threshold (default 0.23) | higher better | **DockQ** gate | — |
+| `selectivity_delta_iptm` | ipTM(ON) − ipTM(OFF) — switch selectivity | higher better | **AF3 / Boltz-1** (derived) — positive = ON > OFF | — |
 
 > **AF3 / Boltz ranking note.** The official AF3 model-ranking score is
 > `0.8·ipTM + 0.2·pTM` (plus disorder-favouring and clash-penalising terms);
@@ -115,6 +123,8 @@ pip install -e .
 # or, without an editable install:
 pip install numpy
 python -m pip install .
+# optional: pose self-consistency (DockQ) needs the pure-Python parser biotite
+pip install biotite
 ```
 
 The `enscore` command-line entry point is installed automatically.
@@ -143,6 +153,19 @@ pipe.train_phase2(X_intrinsic, y_binder)
 mean, std = pipe.uncertainty(X_new)        # active-learning signal
 probs     = pipe.predict_binder_prob(X_new)
 
+# Pose self-consistency: does AF3 reproduce the designed pose?
+from ensemble_scorer.pose import self_consistency, compute_dockq
+r = self_consistency("designed.pdb", "af3_seed_best.cif")   # dockq + pose_pass
+
+# Sequence quality (LCP, homopolymer, Cys parity)
+from ensemble_scorer.sequence import sequence_quality
+sq = sequence_quality("ACDEFGHIKLMNPQRSTVWY" * 3)
+
+# Controls calibration: ceiling/floor separation through a trained model
+from ensemble_scorer.pipeline import calibrate_controls, apply_pose_gate
+report = calibrate_controls(pipe, controls)                 # separation_z
+rows   = apply_pose_gate(cands)                             # pose_pass column
+
 # Two ranking modes
 ranked = composite_rank(cands, ensemble_score=mean, mode="weighted",
                         weights={"foldx_ddg": 1.0, "__ensemble__": 1.0})
@@ -157,7 +180,9 @@ enscore train   candidates.csv  --target iptm  --out model.json   # Phase 1
 enscore finetune model.json candidates.csv --target binder        # Phase 2
 enscore score   model.json candidates.csv --out scored.csv
 enscore rank    scored.csv --mode pareto --objectives foldx_ddg,esm_naturalness,iptm
-enscore validate --proteingym ./proteingym_dms                     # public-data check
+enscore validate --dataset proteingym --dms dms.csv --nll nll.csv
+enscore pose    --designed designed.pdb --predicted af3_seed_best.cif   # DockQ
+enscore calibrate --model model.json --controls controls.csv           # ceiling/floor
 ```
 
 ### 3. Config-driven project integration (example)
@@ -216,7 +241,10 @@ ensemble_scorer/
   normalize.py     orientation + NaN-safe scalers (zscore / robust)
   schema.py        generic feature registry + orientation metadata
   model.py         EnsembleScorerNet (1–2 layer, Adam) + temperature scaling
-  pipeline.py      EnsemblePipeline, composite_rank, pareto, active learning
+  pipeline.py      EnsemblePipeline, composite_rank, pareto, active learning,
+                   pose gate, controls calibration
+  pose.py          clean-room DockQ self-consistency (designed vs predicted)
+  sequence.py      LCP / homopolymer / Cys-parity sequence-quality features
   parsers.py       format-driven parsers (AF3 csv, ESM tsv, APBS, LigandMPNN, FoldX, RFdiffusion)
   datasets.py      ProteinGym loaders + validation harness
   cli.py           `enscore` command
@@ -224,7 +252,7 @@ examples/
   synthetic_demo.py        self-contained demo
   ppri_build.py            config-driven real-project integration (no hard-coding)
   run_proteingym_validation.py
-tests/                     16 unit tests (model / normalize / pipeline)
+tests/                     32 unit tests (model / normalize / pipeline / pose / sequence)
 ```
 
 ---
@@ -241,5 +269,6 @@ Primary scorer references:
 - LigandMPNN — Dauparas J, *Science* 378:49 (2022).
 - RFdiffusion — Watson JL, *Nature* 620:1089 (2023).
 - Rosetta ddG — Kellogg EH, *JCTC* 8:816 (2011).
+- DockQ — Basu S, Wallner B, *Bioinformatics* 32:3339 (2016).
 - AF3 / Boltz-1 / ipTM — Abramson J, *Nature* 630:493 (2024); Wohlwend J, 2024; Jumper J, *Nature* 596:583 (2021).
 - ProteinGym — Notin P, *NeurIPS* 2023.

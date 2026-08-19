@@ -302,3 +302,61 @@ def suggest_next_batch(cands, scores, stds, k: int = 5, key: str = "name"):
     (least confident) to send to the next wet-lab batch."""
     order = np.argsort(-np.asarray(stds, float))
     return [cands[i] for i in order[:k]]
+
+
+# ----------------------- pose gate & controls calibration -----------------------
+def apply_pose_gate(cands, dockq_key: str = "sc_dockq",
+                    threshold: float = 0.23, out_key: str = "pose_pass"):
+    """Add a mechanical pose-PASS column to candidate rows.
+
+    pose_pass = 1 iff sc_dockq is present and >= threshold (default 0.23,
+    the 'acceptable' DockQ cutoff). Missing/NaN DockQ -> 0, never a blank,
+    so downstream ranking can order by pose_PASS DESC like the campaign prompt.
+    """
+    out = []
+    for c in cands:
+        cc = dict(c)
+        v = cc.get(dockq_key)
+        try:
+            vf = float(v)
+            cc[out_key] = 1 if (not np.isnan(vf) and vf >= threshold) else 0
+        except (TypeError, ValueError):
+            cc[out_key] = 0
+        out.append(cc)
+    return out
+
+
+def calibrate_controls(pipe, controls, score_key: str = "ensemble_score",
+                       role_key: str = "role"):
+    """Score labeled controls through a trained pipeline and report separation.
+
+    controls : list of candidate dicts with a `role` ('ceiling' or 'floor').
+    ceiling  : native/known-positive complexes (e.g. the wild-type complex).
+    floor    : constructed negatives (scrambled sequence, OFF-state pair, ...).
+
+    Returns a dict with per-control scores, ceiling/floor means and a
+    separation z = (mean_ceiling - mean_floor) / pooled_std. Use the separation
+    as a calibration sanity check for every design wave: it should stay clearly
+    positive and stable across waves, and is reported alongside every ranked
+    sheet (matches the 'ceiling/floor band' discipline of the campaign prompt).
+    """
+    X = candidates_to_matrix(controls, pipe.feature_names)
+    s = pipe.score(X)
+    for c, v in zip(controls, s):
+        c[score_key] = float(v)
+    ceil = [c[score_key] for c in controls if c.get(role_key) == "ceiling"]
+    floor = [c[score_key] for c in controls if c.get(role_key) == "floor"]
+    pooled = ceil + floor
+    sep = float("nan")
+    if len(pooled) >= 4 and np.std(pooled) > 1e-12:
+        sep = (np.mean(ceil) - np.mean(floor)) / float(np.std(pooled))
+    return {
+        "controls": controls,
+        "n_ceiling": len(ceil),
+        "n_floor": len(floor),
+        "ceiling_mean": float(np.mean(ceil)) if ceil else None,
+        "floor_mean": float(np.mean(floor)) if floor else None,
+        "separation_z": sep,
+        "note": "separation_z = (mean_ceiling - mean_floor)/pooled_std; "
+                "expect clearly positive and stable across waves.",
+    }
