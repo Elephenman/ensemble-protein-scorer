@@ -237,33 +237,41 @@ deep-mutational-scanning benchmark (Notin *et al.*, *NeurIPS* 2023):
 
 `tools/` implements an end-to-end, CPU-only training & validation pipeline on the
 **ProteinGym** deep-mutational-scanning benchmark (Notin *et al.*, *NeurIPS* 2023;
-217 proteins, ~700 k single mutants with experimental fitness):
+217 proteins; **2,465,767 point & multi-point mutants** with experimental fitness —
+696,311 single substitutions + 1,769,456 colon-separated multi-mutants):
 
 ```bash
 HF_ENDPOINT=https://hf-mirror.com python tools/fetch_proteingym.py --workers 10
-python tools/build_training_matrix.py
-python tools/train_cross_assay.py --processes 5
+python tools/build_training_matrix.py            # -> data/training_matrix.npz (35-D)
+python tools/final_train.sh                      # serial 5-fold final training
+python tools/merge_single_folds.py --tag final   # -> data/cross_assay_report.json
+python tools/eval_dna_subset.py                  # DNA-binding-specialized eval
 ```
 
 1. **fetch** — threaded downloader with retries; all 217 DMS assay CSVs into
    `data/proteingym_dms/` (browser User-Agent; `HF_ENDPOINT` selects the mirror).
-2. **build** — clean + featurize: parse `A1V`-style mutants, WT-validate every
-   mutation against the reference sequence, drop synonyms/unparseable rows, then
-   compute a **self-contained 25-feature vector** per mutant (BLOSUM62,
-   hydro/charge/volume/polar deltas, local ±10 window composition, position &
-   assay context, publication year, whole-sequence composition, LCP). Labels are
-   **per-assay rank → normal-quantile z** so experiments with incomparable scales
-   become comparable. Proteins are split into **5 deterministic protein-level
-   folds** (no mutation leakage between train/test).
-3. **train** — 5-fold cross-assay: the ensemble net (1–2 layer MLP, per-fold
-   early stopping, multi-seed) is trained on 4 folds and evaluated on unseen
-   proteins; reports **per-assay Spearman vs raw experimental DMS**, plus two
-   honest baselines (each single feature; unweighted equal-z average).
+2. **build** — clean + featurize: parse single (`A1V`) and multi-mutant
+   (`A673E:A692E`, ≤6 sites) forms, WT-validate every position against the
+   reference sequence, drop synonyms/unparseable rows, then compute a
+   **self-contained 35-feature vector** per mutant (BLOSUM62, physicochemical
+   deltas & change counts, position extent, ±10 window composition, position /
+   assay / year context, whole-sequence composition, LCP / homopolymer, and
+   DNA-binding-propensity residue fractions). Labels: per-assay rank →
+   normal-quantile z, plus a binary `yb` (per-assay median split) for AUC/F1.
+   Proteins split into **5 deterministic protein-level folds** (no leakage).
+3. **train** — architecture selected by fold-0 ablation (1 hidden layer × 32
+   wins: 0.3145 vs linear 0.2853); final = serial 5-fold, per-fold 300 k
+   stratified rows covering all 217 proteins, 3 seeds, early stopping.
+   Reports **per-assay Spearman vs raw DMS** (plus AUC/F1 on `yb`) vs two honest
+   baselines (each single feature; untrained equal-z average).
 
-Results are in `data/cross_assay_report.json`; the headline metric is the mean
-per-assay Spearman over held-out proteins, compared against the best single
-feature and the untrained equal-z ensemble — the training is judged valid only
-if the trained ensemble improves on both.
+**Results (final model, held-out proteins): mean per-assay Spearman ρ = 0.3055
+(folds 0.2645–0.3224), mean AUC 0.6544, mean F1 0.6076** — vs best single
+feature 0.1973 and untrained equal-z average 0.1173. The DNA-binding-protein
+subset (14 curated assays) scores **0.3061**, on par with the global mean —
+directly relevant to DNA-binding design applications (e.g. the PprI GAF
+ssDNA-switch project). Full breakdown: `VALIDATION.md`,
+`data/cross_assay_report.json`, `data/dna_subset_report.json`.
 
 ---
 

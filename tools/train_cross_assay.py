@@ -165,13 +165,25 @@ def train_eval_fold(cfg):
     Zva, yva = Ztr[v_idx], ytr[v_idx]
 
     preds = np.zeros(len(Zte))
+    nets = []
     for s in range(nens):
         net = EnsembleScorerNet(Ztr.shape[1], hidden=hidden, act="tanh",
                                 seed=seed0 + s, n_hidden=n_hidden)
         net.train(Ztr_v, ytr_v, Z_val=Zva, y_val=yva, lr=lr, epochs=epochs,
                   weight_decay=0.02, batch=batch, patience=400, verbose=False)
+        nets.append(net)
         preds += net.predict_score(Zte)
     preds /= nens
+
+    save_path = cfg.get("save_model")
+    if save_path:
+        json.dump({
+            "med": med.tolist(), "scale": scale.tolist(),
+            "hidden": int(hidden), "n_hidden": int(n_hidden), "act": "tanh",
+            "n_feats": int(X.shape[1]), "n_fold_samples": int(len(Ztr)),
+            "weights": [n.export_weights() for n in nets],
+        }, open(save_path, "w"))
+        print(f"[fold {fold}] model saved -> {os.path.relpath(save_path, ROOT)}")
 
     res = {"fold": int(fold), "n_test": int(len(Zte)),
            "spearman": per_assay(spearman, preds, raw_te, a_te)}
@@ -258,6 +270,9 @@ def main():
                     help="ablation: hidden-layer counts")
     ap.add_argument("--widths", type=int, nargs="*", default=[8, 16, 32],
                     help="ablation: hidden widths")
+    ap.add_argument("--save-model", default=None,
+                    help="also write per-fold model weights to this path "
+                         "(used by final training; JSON {med,scale,weights,...})")
     args = ap.parse_args()
 
     if args.ablate:
@@ -271,7 +286,8 @@ def main():
                    hidden=args.hidden, n_hidden=args.n_hidden,
                    ensembles=args.ensembles, epochs=args.epochs, lr=args.lr,
                    seed=args.seed, batch=args.batch,
-                   use_binary=yb is not None)
+                   use_binary=yb is not None,
+                   save_model=args.save_model)
         res = train_eval_fold(cfg)
         out = {"fold": args.fold, "tag": args.tag, "hidden": args.hidden,
                "n_hidden": args.n_hidden,
