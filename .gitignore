@@ -32,3 +32,19 @@ data/proteingym_dms/
 data/fetch_console.log
 data/fetch_supervisor.log
 data/hf_probe.json
+
+# large raw data / logs (kept local)
+data/*.tsv
+data/*.txt
+data/*.log
+data/*.jsonl
+data/proteingym_indels/
+data/proteingym_multiples/
+data/_sample*
+data/tree_*.json
+data/manifest_*.json
+data/hf_search.json
+data/edbpp_tree.json
+data/gh_search.json
+data/hf_probe.json
+data/diag.log

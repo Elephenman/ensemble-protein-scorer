@@ -38,20 +38,31 @@ def _adam_step(params, grads, m, v, t, lr=1e-2, b1=0.9, b2=0.999, eps=1e-8):
 
 
 class EnsembleScorerNet:
-    def __init__(self, d_in: int, hidden: int = 12, act: str = "tanh", seed: int = 0):
+    def __init__(self, d_in: int, hidden: int = 12, act: str = "tanh",
+                 seed: int = 0, n_hidden: int = 1):
+        """1–K layer net. `hidden=0` -> single linear layer (interpretable).
+        `hidden>0` -> `n_hidden` hidden layers of width `hidden` followed by a
+        linear output. K = n_hidden + 1 layers total (n_hidden=1 is the classic
+        2-layer MLP)."""
         self.d_in = int(d_in)
         self.hidden = int(hidden)
         self.act = act
+        self.n_hidden = max(0, int(n_hidden))
         rng = np.random.default_rng(seed)
         self.params: dict = {}
-        if self.hidden > 0:
+        if self.hidden > 0 and self.n_hidden > 0:
+            # n_hidden hidden layers + linear output
             self.params["W1"] = rng.normal(0.0, 0.1, (self.hidden, self.d_in))
             self.params["b1"] = np.zeros(self.hidden)
-            self.params["W2"] = rng.normal(0.0, 0.1, (1, self.hidden))
-            self.params["b2"] = np.zeros(1)
+            for k in range(2, self.n_hidden + 1):
+                self.params[f"W{k}"] = rng.normal(0.0, 0.1, (self.hidden, self.hidden))
+                self.params[f"b{k}"] = np.zeros(self.hidden)
+            self.params[f"W{self.n_hidden + 1}"] = rng.normal(0.0, 0.1, (1, self.hidden))
+            self.params[f"b{self.n_hidden + 1}"] = np.zeros(1)
         else:
-            self.params["W2"] = rng.normal(0.0, 0.1, (1, self.d_in))
-            self.params["b2"] = np.zeros(1)
+            # linear
+            self.params["W1"] = rng.normal(0.0, 0.1, (1, self.d_in))
+            self.params["b1"] = np.zeros(1)
 
     # ---------- forward ----------
     def _activate(self, x):
@@ -63,11 +74,13 @@ class EnsembleScorerNet:
 
     def forward(self, z):
         z = np.asarray(z, dtype=float)
-        if self.hidden > 0:
-            h = self._activate(z @ self.params["W1"].T + self.params["b1"])
-            s = h @ self.params["W2"].T + self.params["b2"]
+        if self.hidden > 0 and self.n_hidden > 0:
+            h = z
+            for k in range(1, self.n_hidden + 1):
+                h = self._activate(h @ self.params[f"W{k}"].T + self.params[f"b{k}"])
+            s = h @ self.params[f"W{self.n_hidden + 1}"].T + self.params[f"b{self.n_hidden + 1}"]
         else:
-            s = z @ self.params["W2"].T + self.params["b2"]
+            s = z @ self.params["W1"].T + self.params["b1"]
         return s
 
     def predict_score(self, z) -> np.ndarray:
@@ -133,46 +146,62 @@ class EnsembleScorerNet:
     def _backward(self, z, y, loss: str) -> dict:
         n = z.shape[0]
         grads = {k: np.zeros_like(v) for k, v in self.params.items()}
-        if self.hidden > 0:
-            h = self._activate(z @ self.params["W1"].T + self.params["b1"])
-            s = h @ self.params["W2"].T + self.params["b2"]
+        if self.hidden > 0 and self.n_hidden > 0:
+            # forward, caching pre-activations and activations per layer
+            acts = [z]
+            for k in range(1, self.n_hidden + 1):
+                a = acts[-1] @ self.params[f"W{k}"].T + self.params[f"b{k}"]
+                acts.append(self._activate(a))
+            h = acts[-1]
+            s = h @ self.params[f"W{self.n_hidden + 1}"].T + self.params[f"b{self.n_hidden + 1}"]
         else:
-            s = z @ self.params["W2"].T + self.params["b2"]
+            acts = [z]
+            s = z @ self.params["W1"].T + self.params["b1"]
         if loss == "mse":
             ds = 2.0 * (s.ravel() - y) / n
         else:
             p = np.clip(1.0 / (1.0 + np.exp(-s.ravel())), 1e-6, 1 - 1e-6)
             ds = (p - y) / n
         ds = ds.reshape(-1, 1)
-        if self.hidden > 0:
-            grads["W2"] = ds.T @ h
-            grads["b2"] = ds.sum(axis=0)
-            dh = ds @ self.params["W2"]
-            dact = (1.0 - h ** 2) if self.act == "tanh" else (
-                (h > 0).astype(float) if self.act == "relu" else 1.0)
-            dhb = dh * dact
-            grads["W1"] = dhb.T @ z
-            grads["b1"] = dhb.sum(axis=0)
+        if self.hidden > 0 and self.n_hidden > 0:
+            # output layer
+            grads[f"W{self.n_hidden + 1}"] = ds.T @ h
+            grads[f"b{self.n_hidden + 1}"] = ds.sum(axis=0)
+            dh = ds @ self.params[f"W{self.n_hidden + 1}"]
+            # hidden layers back-to-front
+            for k in range(self.n_hidden, 0, -1):
+                hk = acts[k]
+                dact = (1.0 - hk ** 2) if self.act == "tanh" else (
+                    (hk > 0).astype(float) if self.act == "relu" else 1.0)
+                dhb = dh * dact
+                grads[f"W{k}"] = dhb.T @ acts[k - 1]
+                grads[f"b{k}"] = dhb.sum(axis=0)
+                if k > 1:
+                    dh = dhb @ self.params[f"W{k}"]
         else:
-            grads["W2"] = ds.T @ z
-            grads["b2"] = ds.sum(axis=0)
+            grads["W1"] = ds.T @ z
+            grads["b1"] = ds.sum(axis=0)
         return grads
 
     # ---------- interpretability ----------
     def feature_importance(self) -> np.ndarray:
         """Linearized effective input weight (length d_in)."""
-        if self.hidden > 0:
-            return np.abs(self.params["W2"].ravel()) @ np.abs(self.params["W1"])
-        return self.params["W2"].ravel().copy()
+        if self.hidden > 0 and self.n_hidden > 0:
+            w = np.abs(self.params[f"W{self.n_hidden + 1}"].ravel())
+            for k in range(self.n_hidden, 0, -1):
+                w = w @ np.abs(self.params[f"W{k}"])
+            return w
+        return self.params["W1"].ravel().copy()
 
     # ---------- (de)serialization ----------
     def export_weights(self) -> dict:
         return {k: v.tolist() for k, v in self.params.items()}
 
     @classmethod
-    def from_weights(cls, weights: dict, hidden: int, act: str):
-        d = len(weights["W2"][0])
-        net = cls(d_in=d, hidden=hidden, act=act, seed=0)
+    def from_weights(cls, weights: dict, hidden: int, act: str, n_hidden: int = 1):
+        first = weights.get("W1", weights.get("W2"))
+        d = len(first[0])
+        net = cls(d_in=d, hidden=hidden, act=act, seed=0, n_hidden=n_hidden)
         net.params = {k: np.array(v, dtype=float) for k, v in weights.items()}
         return net
 

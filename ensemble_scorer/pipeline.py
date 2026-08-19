@@ -172,6 +172,7 @@ class EnsemblePipeline:
         json.dump({
             "feature_names": self.feature_names,
             "hidden": self.hidden, "act": self.act,
+            "n_hidden": int(getattr(self, "n_hidden", 1)),
             "scaler_kind": self.scaler_kind, "n_ensembles": self.n_ensembles,
             "temperature": self.temperature,
             "nets": [n.export_weights() for n in self.nets],
@@ -186,7 +187,9 @@ class EnsemblePipeline:
         p = cls(d["feature_names"], hidden=d["hidden"], act=d["act"],
                 scaler_kind=d.get("scaler_kind", "zscore"),
                 n_ensembles=len(d["nets"]))
-        p.nets = [EnsembleScorerNet.from_weights(w, d["hidden"], d["act"])
+        n_hidden = int(d.get("n_hidden", 1))
+        p.nets = [EnsembleScorerNet.from_weights(w, d["hidden"], d["act"],
+                                                 n_hidden=n_hidden)
                   for w in d["nets"]]
         p.scaler = type(p.scaler).from_dict(d["scaler"])
         p.temperature = d.get("temperature", 1.0)

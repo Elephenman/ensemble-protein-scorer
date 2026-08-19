@@ -226,11 +226,44 @@ deep-mutational-scanning benchmark (Notin *et al.*, *NeurIPS* 2023):
 | per-assay Spearman range | 0.75 – 0.90 |
 
 > **Network note.** The live ProteinGym download is blocked in some environments
-> (e.g. behind the GFW). The script honours `HF_ENDPOINT` and fails over to a
-> locally-generated real-format DMS stand-in after a short timeout. To validate on
-> **real** public data, run on a networked machine or the CHPC cluster with
-> `HF_ENDPOINT=https://hf-mirror.com` and supply a precomputed ESM-NLL file
-> (`genbio-ai/ProteinGYM-DMS`) for the *real* ESM-naturalness vs DMS correlation.
+> (e.g. behind the GFW). The script honours `HF_ENDPOINT` (set it to
+> `https://hf-mirror.com` with a browser User-Agent for a reachable mirror) and
+> fails over to a locally-generated real-format DMS stand-in after a short
+> timeout. The training pipeline below downloads the real data via the mirror.
+
+---
+
+## Large-scale training on public data (ProteinGym DMS)
+
+`tools/` implements an end-to-end, CPU-only training & validation pipeline on the
+**ProteinGym** deep-mutational-scanning benchmark (Notin *et al.*, *NeurIPS* 2023;
+217 proteins, ~700 k single mutants with experimental fitness):
+
+```bash
+HF_ENDPOINT=https://hf-mirror.com python tools/fetch_proteingym.py --workers 10
+python tools/build_training_matrix.py
+python tools/train_cross_assay.py --processes 5
+```
+
+1. **fetch** — threaded downloader with retries; all 217 DMS assay CSVs into
+   `data/proteingym_dms/` (browser User-Agent; `HF_ENDPOINT` selects the mirror).
+2. **build** — clean + featurize: parse `A1V`-style mutants, WT-validate every
+   mutation against the reference sequence, drop synonyms/unparseable rows, then
+   compute a **self-contained 25-feature vector** per mutant (BLOSUM62,
+   hydro/charge/volume/polar deltas, local ±10 window composition, position &
+   assay context, publication year, whole-sequence composition, LCP). Labels are
+   **per-assay rank → normal-quantile z** so experiments with incomparable scales
+   become comparable. Proteins are split into **5 deterministic protein-level
+   folds** (no mutation leakage between train/test).
+3. **train** — 5-fold cross-assay: the ensemble net (1–2 layer MLP, per-fold
+   early stopping, multi-seed) is trained on 4 folds and evaluated on unseen
+   proteins; reports **per-assay Spearman vs raw experimental DMS**, plus two
+   honest baselines (each single feature; unweighted equal-z average).
+
+Results are in `data/cross_assay_report.json`; the headline metric is the mean
+per-assay Spearman over held-out proteins, compared against the best single
+feature and the untrained equal-z ensemble — the training is judged valid only
+if the trained ensemble improves on both.
 
 ---
 
@@ -248,6 +281,12 @@ ensemble_scorer/
   parsers.py       format-driven parsers (AF3 csv, ESM tsv, APBS, LigandMPNN, FoldX, RFdiffusion)
   datasets.py      ProteinGym loaders + validation harness
   cli.py           `enscore` command
+tools/
+  fetch_proteingym.py        threaded ProteinGym DMS downloader (mirror-capable)
+  fetch_supervisor.sh        retry loop until all 217 assays are present
+  build_training_matrix.py   clean + featurize + protein-level folds
+  train_cross_assay.py       CPU-parallel 5-fold cross-assay training + baselines
+  blosum62.json              frozen BLOSUM62 (no runtime biopython dep)
 examples/
   synthetic_demo.py        self-contained demo
   ppri_build.py            config-driven real-project integration (no hard-coding)
