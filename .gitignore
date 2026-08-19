@@ -24,3 +24,11 @@ examples/pg_status.txt
 
 # real public-data downloads (kept local)
 examples/proteingym_nll/
+
+# large training artifacts
+data/*.npz
+data/*.jsonl
+data/proteingym_dms/
+data/fetch_console.log
+data/fetch_supervisor.log
+data/hf_probe.json
