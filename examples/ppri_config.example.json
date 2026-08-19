@@ -1,0 +1,20 @@
+{
+  "project_root": "A:/Data/设计蛋白/PprI_ssDNA_design",
+  "af3_csv": "P4_af3/af_output/results_v21.csv",
+  "variant_intrinsics": "tools/ensemble_scorer/data/variant_intrinsics.csv",
+  "esm": {
+    "B": "P4_af3/esm3_b.tsv",
+    "BCONS": "P4_af3/esm3_bcons.tsv"
+  },
+  "apbs_patch1": "P2_patch1/apbs/patch1_elec_stats.json",
+  "ligandmpnn_s0": "P3_outputs/s0_results/home/u22607007/af3_demo/s0_analysis/s0_all_designs.csv",
+  "ligandmpnn_group_col": "system",
+  "ligandmpnn_conf_col": "ligand_conf",
+  "ligandmpnn_sr_col": "seq_rec",
+  "ligandmpnn_system_map": {
+    "S1": "bcons_s1",
+    "S2": "bcons_s2",
+    "OFF": "offm"
+  },
+  "out": "ppri_candidates.csv"
+}

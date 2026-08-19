@@ -1,0 +1,40 @@
+# config.example.yaml — example configuration for ensemble_scorer
+#
+# NOTE: the tool's CLI consumes a candidate CSV (see examples/). This YAML is a
+# human-readable reference for how you would declare your scorers. Either fill a
+# JSON config (examples/ppri_config.example.json) for the build script, or pass
+# --candidates / --pseudo-label directly to `enscore`.
+
+# --- Network architecture (1 or 2 layers; hidden=0 -> single linear layer) ---
+model:
+  hidden: 12          # 0 = linear weighted sum; >0 = two-layer MLP (tanh)
+  act: tanh           # tanh | relu
+  scaler: zscore      # zscore | robust (median/MAD, outlier-resilient)
+  ensembles: 3        # train k seeds, average -> uncertainty estimate
+
+# --- Phase 1: distill cheap intrinsic features -> expensive structure confidence ---
+phase1:
+  pseudo_label: iptm  # default AF3/Boltz interface pTM (GPU-only tools = labels)
+  lr: 0.02
+  epochs: 4000
+  weight_decay: 0.01
+  batch: 16
+  patience: 300
+
+# --- Phase 2: fine-tune on experimental labels (screening reinforcement) ---
+phase2:
+  label_col: binder   # 0/1 binder, or -log10(Kd)
+  lr: 0.01
+  epochs: 3000
+  weight_decay: 0.02
+
+# --- Ranking (cold-start / explainable; NN score is added automatically) ---
+ranking:
+  mode: weighted      # weighted | pareto (multi-objective, no fixed weights)
+  weights:
+    foldx_ddg: 0.3
+    apbs_dg_bind: 0.2
+    esm_naturalness: 0.2
+    ligmpnn_ligconf: 0.1
+    __ensemble__: 0.5
+  top_n: 10

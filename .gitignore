@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# generated example outputs (configs + scripts are kept as source)
+examples/ppri_*.csv
+examples/*_candidates.csv
+examples/*_model.json
+examples/demo_*.json
+data/*.csv
+data/*.json
+
+# local configs with real paths
+examples/ppri_local.json
+
+# generated validation / debug artifacts
+examples/proteingym_dms/
+examples/proteingym_validation.json
+examples/pg_status.txt
+*.txt

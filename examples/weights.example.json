@@ -1,0 +1,8 @@
+{
+  "foldx_ddg": 0.3,
+  "apbs_dg_bind": 0.2,
+  "apbs_dddg_bind": 0.2,
+  "esm_naturalness": 0.2,
+  "ligmpnn_ligconf": 0.1,
+  "__ensemble__": 0.5
+}
