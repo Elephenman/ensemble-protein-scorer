@@ -21,3 +21,6 @@ examples/proteingym_dms/
 examples/proteingym_validation.json
 examples/pg_status.txt
 *.txt
+
+# real public-data downloads (kept local)
+examples/proteingym_nll/
